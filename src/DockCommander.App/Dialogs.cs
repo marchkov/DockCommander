@@ -47,7 +47,8 @@ internal static class Dialogs
             Title = title, Width = 560, SizeToContent = SizeToContent.Height, CanResize = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = body, ShowInTaskbar = false,
             RequestedThemeVariant = owner.ActualThemeVariant, Icon = owner.Icon,
-            WindowDecorations = WindowDecorations.None, ExtendClientAreaToDecorationsHint = true
+            WindowDecorations = OperatingSystem.IsMacOS() ? WindowDecorations.Full : WindowDecorations.None,
+            ExtendClientAreaToDecorationsHint = !OperatingSystem.IsMacOS()
         };
         var close = new Button { Name = "DialogCloseButton", Content = UiIcons.Create("close", size: 14),
             Width = 34, Height = 34, Margin = new Thickness(12, 0, 0, 0) };

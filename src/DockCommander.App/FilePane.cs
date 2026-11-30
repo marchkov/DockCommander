@@ -42,6 +42,9 @@ internal sealed class FilePane : UserControl
 {
     internal sealed record DraggedEntries(FilePane Source, IReadOnlyList<FileEntry> Entries);
     internal static readonly DataFormat<DraggedEntries> DragFormat = DataFormat.CreateInProcessFormat<DraggedEntries>("DockCommander.Files");
+    // macOS NSDraggingSession aborts when a pasteboard item exposes only in-process formats.
+    // Keep the in-app payload here and publish File/Text formats to the native session.
+    internal static DraggedEntries? ActiveDrag { get; set; }
     private PointerPressedEventArgs? _dragPress;
     private Point _dragStart;
     private FileRow? _dragRow;
@@ -185,7 +188,13 @@ internal sealed class FilePane : UserControl
         _frame = new Border { Child = shell }; _frame.Classes.Add("pane-frame");
         Content = _frame;
         ShowFiles(false);
-        GotFocus += (_, _) => Activated?.Invoke(this);
+        // Activate from real keyboard/mouse focus, but ignore focus that remains on a
+        // hidden Remote list after Tab already moved the active pane.
+        GotFocus += (_, e) =>
+        {
+            if (e.Source is Visual source && !source.IsEffectivelyVisible) return;
+            Activated?.Invoke(this);
+        };
         _path.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Enter) return;
@@ -583,23 +592,49 @@ internal sealed class FilePane : UserControl
         }
     }
 
+    public bool ShowsRemoteUi => IsRemote || !ReferenceEquals(Provider, _homeProvider);
+
+    public void ToggleLocalRemote()
+    {
+        Activated?.Invoke(this);
+        if (_localMode.Classes.Contains("chosen"))
+        {
+            if (_remoteProvider is not null) ShowRemoteSession();
+            else if (RemoteWithoutSession is { } requested) requested(this);
+            else ShowCatalog();
+        }
+        else ShowLocal();
+    }
+
     public void FocusList()
     {
         if (IsRemote) { _remote.FocusList(); return; }
         var index = _list.SelectedIndex;
         _list.Focus();
         _list.SelectedIndex = index;
-        if (index >= 0)
+        if (index < 0) return;
+        _list.ScrollIntoView(index);
+        FocusListContainer(index);
+    }
+
+    private void FocusListContainer(int index)
+    {
+        if (TopLevel.GetTopLevel(this) is Window owner && owner.OwnedWindows.Any()) return;
+        var container = _list.ContainerFromIndex(index);
+        if (container is not null)
         {
-            _list.ScrollIntoView(index);
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (!IsEffectivelyEnabled || _list.SelectedIndex != index) return;
-                if (TopLevel.GetTopLevel(this) is Window owner && owner.OwnedWindows.Any()) return;
-                _list.ContainerFromIndex(index)?.Focus();
-                _list.SelectedIndex = index;
-            }, DispatcherPriority.Input);
+            container.Focus();
+            _list.SelectedIndex = index;
+            return;
         }
+        // Containers may not exist until layout runs after a list rebuild.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsEffectivelyEnabled || IsRemote || _list.SelectedIndex != index) return;
+            if (TopLevel.GetTopLevel(this) is Window delayed && delayed.OwnedWindows.Any()) return;
+            _list.ContainerFromIndex(index)?.Focus();
+            _list.SelectedIndex = index;
+        }, DispatcherPriority.Input);
     }
 
     private void ListKeyDown(object? sender, KeyEventArgs e)
@@ -691,31 +726,85 @@ internal sealed class FilePane : UserControl
         if (entries.Count == 0) return;
         try
         {
-            var data = new DataTransfer();
-            data.Add(DataTransferItem.Create(DragFormat, new DraggedEntries(this, entries)));
-            await AddLocalDragItemsAsync(data, entries);
+            // Resolve storage items before DoDragDropAsync. Awaiting after the pointer
+            // gesture on macOS leaves NSApp.currentEvent as a non-mouse event and can abort.
+            var data = await CreateDragTransferAsync(entries);
+            if (data is null)
+            {
+                InteractionError?.Invoke("Drag and drop from this pane is unavailable on macOS for this selection.");
+                return;
+            }
             IsDragging = true;
             var result = await DragDrop.DoDragDropAsync(press, data, DragDropEffects.Copy | DragDropEffects.Move);
             if (result == DragDropEffects.Move) await RefreshAsync();
         }
         catch (Exception ex) { InteractionError?.Invoke(ex.Message); }
-        finally { IsDragging = false; ClearDropHighlight(); }
+        finally
+        {
+            IsDragging = false;
+            if (ReferenceEquals(ActiveDrag?.Source, this)) ActiveDrag = null;
+            ClearDropHighlight();
+        }
     }
 
-    internal async Task AddLocalDragItemsAsync(DataTransfer data, IReadOnlyList<FileEntry> entries)
+    internal async Task<DataTransfer?> CreateDragTransferAsync(IReadOnlyList<FileEntry> entries)
     {
-        if (!Provider.SupportsLocalFileDrop) return;
+        var payload = new DraggedEntries(this, entries);
+        ActiveDrag = payload;
+        var data = new DataTransfer();
+        // Windows and Linux tolerate an in-process-only item. macOS does not: every
+        // NSPasteboardItem must expose at least one native format or NSDraggingSession aborts.
+        if (!OperatingSystem.IsMacOS())
+            data.Add(DataTransferItem.Create(DragFormat, payload));
+        var files = await AddLocalDragItemsAsync(data, entries);
+        if (OperatingSystem.IsMacOS() && files == 0)
+        {
+            // Remote (or unresolved local) selections: publish text so the native session
+            // has a format, and keep ActiveDrag for DockCommander → DockCommander drops.
+            var names = string.Join('\n', entries.Select(entry => entry.Name));
+            if (string.IsNullOrWhiteSpace(names))
+            {
+                ActiveDrag = null;
+                return null;
+            }
+            data.Add(DataTransferItem.CreateText(names));
+        }
+        return data;
+    }
+
+    internal async Task<int> AddLocalDragItemsAsync(DataTransfer data, IReadOnlyList<FileEntry> entries)
+    {
+        if (!Provider.SupportsLocalFileDrop) return 0;
         var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
-        if (storage is null) return;
+        if (storage is null) return 0;
+        var added = 0;
         foreach (var entry in entries)
         {
             if (entry.Name == ".." || string.IsNullOrWhiteSpace(entry.FullPath)) continue;
-            IStorageItem? item = entry.IsDirectory
-                ? await storage.TryGetFolderFromPathAsync(entry.FullPath)
-                : await storage.TryGetFileFromPathAsync(entry.FullPath);
-            if (item is not null) data.Add(DataTransferItem.Create(DataFormat.File, item));
+            IStorageItem? item;
+            if (entry.IsDirectory)
+            {
+                var pending = storage.TryGetFolderFromPathAsync(entry.FullPath);
+                if (pending.IsCompleted) item = pending.Result;
+                else if (OperatingSystem.IsMacOS()) continue;
+                else item = await pending;
+            }
+            else
+            {
+                var pending = storage.TryGetFileFromPathAsync(entry.FullPath);
+                if (pending.IsCompleted) item = pending.Result;
+                else if (OperatingSystem.IsMacOS()) continue;
+                else item = await pending;
+            }
+            if (item is null) continue;
+            data.Add(DataTransferItem.Create(DataFormat.File, item));
+            added++;
         }
+        return added;
     }
+
+    internal static DraggedEntries? ResolveDragPayload(IDataTransfer transfer) =>
+        transfer.TryGetValue(DragFormat) ?? ActiveDrag;
 
     internal bool CanAcceptDrop(DraggedEntries payload, string directory) => IsEffectivelyEnabled &&
         payload.Source != this && payload.Entries.Count > 0 &&
@@ -750,7 +839,7 @@ internal sealed class FilePane : UserControl
     {
         ClearDropHighlight();
         var directory = DropDirectory(e);
-        var payload = e.DataTransfer.TryGetValue(DragFormat);
+        var payload = ResolveDragPayload(e.DataTransfer);
         var allowed = payload is not null && CanAcceptDrop(payload, directory);
         var external = payload is null && IsEffectivelyEnabled &&
             e.DataTransfer.Contains(DataFormat.File) && e.DragEffects.HasFlag(DragDropEffects.Copy);
@@ -762,7 +851,7 @@ internal sealed class FilePane : UserControl
 
     private void OnDrop(object? sender, DragEventArgs e)
     {
-        var payload = e.DataTransfer.TryGetValue(DragFormat);
+        var payload = ResolveDragPayload(e.DataTransfer);
         var directory = DropDirectory(e);
         ClearDropHighlight();
         if (payload is null)
@@ -785,7 +874,7 @@ internal sealed class FilePane : UserControl
             catch (Exception ex) { InteractionError?.Invoke(ex.Message); }
             return;
         }
-        if (payload is null || !CanAcceptDrop(payload, directory)) { e.DragEffects = DragDropEffects.None; return; }
+        if (!CanAcceptDrop(payload, directory)) { e.DragEffects = DragDropEffects.None; return; }
         var move = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         e.DragEffects = move ? DragDropEffects.Move : DragDropEffects.Copy; e.Handled = true;
         // Let the native drag loop finish before showing confirmation.

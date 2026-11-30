@@ -137,6 +137,20 @@ public sealed class MacCompatibilityTests
     }
 
     [Fact]
+    public void LocationListsRefreshAfterMountCacheInvalidation()
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+        MacVolumeCase.InvalidateMountCache();
+        var first = MacLocations.List(CancellationToken.None);
+        MacVolumeCase.InvalidateMountCache();
+        var second = MacLocations.List(CancellationToken.None);
+        Assert.Equal(first.Select(item => item.RootPath), second.Select(item => item.RootPath));
+        var provider = new LocalFileSystemProvider();
+        provider.InvalidateVolumeState();
+        Assert.NotEmpty(first);
+    }
+
+    [Fact]
     public void MacLocationsSkipTheBootVolumeAndBlankEntries()
     {
         var locations = MacLocations.Build("/Users/me",

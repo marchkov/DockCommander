@@ -19,6 +19,12 @@ internal sealed class TextViewerWindow : Window
         Width = Math.Min(960, owner.Width); Height = Math.Min(700, owner.Height);
         MinWidth = 500; MinHeight = 320;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        if (OperatingSystem.IsMacOS()) WindowDecorations = WindowDecorations.Full;
+        else
+        {
+            WindowDecorations = WindowDecorations.None;
+            ExtendClientAreaToDecorationsHint = true;
+        }
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), Margin = new Thickness(16) };
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 0, 0, 12) };
         var title = new TextBlock { Text = entry.Name, FontSize = 18, FontWeight = FontWeight.SemiBold,

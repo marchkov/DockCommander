@@ -40,6 +40,28 @@ public sealed class FileSearchTests
     }
 
     [Fact]
+    public async Task PlainTextFindsASubstringOfTheFullName()
+    {
+        var files = Sample();
+        var report = await FileSearch.SearchAsync(files, "/", "report");
+        Assert.Contains(report.Hits, hit => hit.Name == "quarterly-report.txt");
+        var config = await FileSearch.SearchAsync(files, "/", "config");
+        Assert.Contains(config.Hits, hit => hit.Name == "config.json");
+        var readme = await FileSearch.SearchAsync(files, "/", "README");
+        Assert.Contains(readme.Hits, hit => hit.Name == "README");
+        var ignored = new TreeFiles(StringComparer.OrdinalIgnoreCase);
+        ignored.Add(new("README.md", "/README.md", false, 1, null, ".md"), "/");
+        Assert.Contains((await FileSearch.SearchAsync(ignored, "/", "readme")).Hits, hit => hit.Name == "README.md");
+        var exact = await FileSearch.SearchAsync(files, "/", "quarterly-report.txt");
+        Assert.Contains(exact.Hits, hit => hit.Name == "quarterly-report.txt");
+        var either = await FileSearch.SearchAsync(files, "/", "report;notes1");
+        Assert.Contains(either.Hits, hit => hit.Name == "quarterly-report.txt");
+        Assert.Contains(either.Hits, hit => hit.Name == "notes1.md");
+        Assert.True(NameMask.Matches("*.txt", "here.txt", StringComparer.OrdinalIgnoreCase));
+        Assert.False(NameMask.Matches("report", "quarterly-report.txt", StringComparer.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task CaseFollowsTheProviderComparer()
     {
         var sensitive = new TreeFiles(StringComparer.Ordinal);

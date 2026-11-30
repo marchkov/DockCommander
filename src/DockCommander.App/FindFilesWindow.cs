@@ -31,11 +31,17 @@ internal sealed class FindFilesWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         RequestedThemeVariant = owner.ActualThemeVariant;
         Icon = owner.Icon;
+        if (OperatingSystem.IsMacOS()) WindowDecorations = WindowDecorations.Full;
+        else
+        {
+            WindowDecorations = WindowDecorations.None;
+            ExtendClientAreaToDecorationsHint = true;
+        }
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), Margin = new Thickness(16) };
         root.Children.Add(new TextBlock { Text = "Find files", FontSize = 18, FontWeight = Avalonia.Media.FontWeight.SemiBold });
         var form = new StackPanel { Spacing = 8, Margin = new Thickness(0, 12, 0, 8) };
         form.Children.Add(new TextBlock { Text = "Search for:" });
-        _pattern = new TextBox { Name = "FindPattern", Text = "*", PlaceholderText = "*.txt" };
+        _pattern = new TextBox { Name = "FindPattern", Text = "", PlaceholderText = "report  or  *.txt;*.md" };
         _pattern.Classes.Add("path-field");
         _pattern.KeyDown += async (_, e) => await StartFromField(e);
         form.Children.Add(_pattern);

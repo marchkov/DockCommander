@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.3.0-alpha.3
+
+### What's new
+
+Alpha 3 stabilizes keyboard focus, locations and Find Files after real-world Alpha 2 testing on Apple Silicon.
+
+- Active-pane Alt+F1 location chooser and Alt+F2 Local/Remote toggle.
+- Tab keeps Up/Down navigation inside the active pane, including Remote connection lists.
+- Find Files plain-text substring matching alongside existing wildcards.
+- Dynamic refresh when volumes are mounted or removed.
+- macOS Command+F / Command+S aliases for Find and Save.
+- Native macOS window controls (traffic lights on the left).
+- Safer macOS drag payload construction to avoid a native abort when starting a drag from a pane.
+
+### Supported platforms
+
+- Windows x64
+- Linux x64
+- macOS ARM64 (Apple Silicon, experimental)
+
+### Known limitations
+
+- This is an Alpha release.
+- Windows direct-download binaries are not digitally signed.
+- The macOS application is ad-hoc signed but not notarized.
+- macOS may require explicit approval through Privacy & Security.
+- DockCommander → Finder drag still needs interactive verification on a real Mac after the pasteboard fix.
+- Intel Mac is not supported by the current distribution.
+
+For macOS installation and testing instructions, refer to [docs/MACOS.md](docs/MACOS.md).
+
+### Changes
+
+- Tab moves both the active-pane highlight and keyboard focus. Remote connection lists focus the selected row so Up/Down cannot resurrect the opposite pane.
+- Alt+F1 opens a keyboard location chooser for the active pane (local drives/volumes, or remote sessions and saved connections). Alt+F2 toggles Local/Remote on the active pane only.
+- Mounted volumes refresh from `/Volumes` (macOS), `/media` or `/run/media` (Linux), and window activation (Windows) without restarting DockCommander.
+- Find Files: a pattern without `*` or `?` matches a substring of the full name; wildcards and `;` lists keep the previous semantics. Selection masks elsewhere are unchanged.
+- On macOS, Command+F and Command+S mirror Ctrl+F and Ctrl+S. Commander shortcuts stay on Ctrl. The editor's Command+F still searches the open document.
+- On macOS, system window decorations replace the custom caption buttons. Windows and Linux keep the previous chrome.
+- Outgoing drag on macOS no longer places an in-process-only pasteboard item into `NSDraggingSession`. In-app payload uses `ActiveDrag`; local paths still publish `DataFormat.File` when the storage lookup completes on the same mouse-drag event.
+
 ## 0.3.0-alpha.2
 
 ### What's new

@@ -32,6 +32,9 @@ internal sealed class TextEditorWindow : Window
     public bool DidSave { get; private set; }
     public bool IsDirty => (_text.Text ?? "") != _savedText || _encodingId != _savedEncoding || _newLine != _savedNewLine;
 
+    private static bool IsPrimaryModifier(KeyEventArgs e) =>
+        e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+
     public TextEditorWindow(Window owner, FileEntry entry, IFileSystemProvider provider, TextDocument document)
     {
         _entry = entry;
@@ -46,6 +49,12 @@ internal sealed class TextEditorWindow : Window
         Width = Math.Min(960, owner.Width); Height = Math.Min(700, owner.Height);
         MinWidth = 560; MinHeight = 360;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        if (OperatingSystem.IsMacOS()) WindowDecorations = WindowDecorations.Full;
+        else
+        {
+            WindowDecorations = WindowDecorations.None;
+            ExtendClientAreaToDecorationsHint = true;
+        }
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), Margin = new Thickness(16) };
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), Margin = new Thickness(0, 0, 0, 12) };
         var title = new TextBlock
@@ -146,13 +155,13 @@ internal sealed class TextEditorWindow : Window
 
         AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+            if (e.Key == Key.S && IsPrimaryModifier(e) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt))
             {
                 e.Handled = true;
                 _ = SaveAsync();
                 return;
             }
-            if (e.Key == Key.F && e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+            if (e.Key == Key.F && IsPrimaryModifier(e) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt))
             {
                 e.Handled = true;
                 _searchBar.IsVisible = true;

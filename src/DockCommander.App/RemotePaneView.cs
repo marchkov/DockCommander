@@ -4,6 +4,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DockCommander.Core.Connections;
 
@@ -106,8 +107,41 @@ internal sealed class RemotePaneView : UserControl
 
     public void FocusList()
     {
-        if (_list.ItemCount == 0) FocusSearch();
-        else _list.Focus();
+        if (_list.ItemCount == 0)
+        {
+            FocusSearch();
+            return;
+        }
+        if (_list.SelectedIndex < 0) _list.SelectedIndex = 0;
+        var index = _list.SelectedIndex;
+        _list.Focus();
+        _list.SelectedIndex = index;
+        _list.ScrollIntoView(index);
+        // Focus the item container so Up/Down stay in this pane after Tab.
+        // Focusing only the ListBox left the previous pane's item as the real key target.
+        if (TopLevel.GetTopLevel(this) is Window owner && owner.OwnedWindows.Any()) return;
+        var container = _list.ContainerFromIndex(index);
+        if (container is not null)
+        {
+            container.Focus();
+            _list.SelectedIndex = index;
+            return;
+        }
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsEffectivelyEnabled || _list.SelectedIndex != index) return;
+            if (TopLevel.GetTopLevel(this) is Window delayed && delayed.OwnedWindows.Any()) return;
+            _list.ContainerFromIndex(index)?.Focus();
+            _list.SelectedIndex = index;
+        }, DispatcherPriority.Input);
+    }
+
+    public ConnectionProfile? SelectedConnection => _list.SelectedItem as ConnectionProfile;
+
+    public void SelectConnection(ConnectionProfile? profile)
+    {
+        if (profile is null) return;
+        _list.SelectedItem = profile;
     }
 
     private void ApplyFilter()

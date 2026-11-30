@@ -97,12 +97,20 @@ public sealed class PaneTests
         {
             var entries = new[] { (await provider.GetEntryAsync(file))!, (await provider.GetEntryAsync(folder))! };
             var data = new DataTransfer();
-            await pane.AddLocalDragItemsAsync(data, entries);
+            Assert.Equal(2, await pane.AddLocalDragItemsAsync(data, entries));
             var paths = data.TryGetFiles()?.Select(item => item.TryGetLocalPath()).ToArray();
             Assert.NotNull(paths);
             Assert.Equal(new[] { file, folder }, paths);
+            var transfer = await pane.CreateDragTransferAsync(entries);
+            Assert.NotNull(transfer);
+            Assert.Same(pane, FilePane.ResolveDragPayload(transfer!)?.Source);
+            Assert.Equal(entries.Select(e => e.FullPath), FilePane.ResolveDragPayload(transfer!)!.Entries.Select(e => e.FullPath));
+            if (OperatingSystem.IsMacOS())
+                Assert.Null(transfer!.TryGetValue(FilePane.DragFormat));
+            else
+                Assert.NotNull(transfer!.TryGetValue(FilePane.DragFormat));
         }
-        finally { window.Close(); }
+        finally { window.Close(); FilePane.ActiveDrag = null; }
     }
 
     [AvaloniaFact]

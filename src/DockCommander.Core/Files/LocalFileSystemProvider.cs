@@ -21,6 +21,10 @@ public sealed class LocalFileSystemProvider(ITrashService? trash = null) : IFile
         OperatingSystem.IsMacOS() ? MacPathComparer.Instance : StringComparer.Ordinal;
     public StringComparer ComparerFor(string path) =>
         OperatingSystem.IsMacOS() ? MacVolumeCase.ComparerFor(path) : PathComparer;
+    public void InvalidateVolumeState()
+    {
+        if (OperatingSystem.IsMacOS()) MacVolumeCase.InvalidateMountCache();
+    }
     public bool CanHandle(string path) => !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path);
     public string NormalizePath(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 

@@ -14,6 +14,12 @@ internal static class MacVolumeCase
     static readonly object MountGate = new();
     static string[] MountCache = [];
 
+    public static void InvalidateMountCache()
+    {
+        lock (MountGate) MountCache = [];
+        Cache.Clear();
+    }
+
     public static StringComparer ComparerFor(string path) => FromResult(Sensitivity(path));
 
     internal static StringComparer FromResult(int? value) =>

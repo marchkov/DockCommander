@@ -295,16 +295,18 @@ public sealed class WindowTests
     }
 
     [AvaloniaFact]
-    public async Task AltLocationShortcutsTargetTheirPaneAndEscapeKeepsPaths()
+    public async Task AltLocationAndModeShortcutsTargetOnlyTheActivePane()
     {
         using var temp = new ScratchDirectory();
         var (window, left, right, _) = await Open(temp);
         var leftPath = left.CurrentPath; var rightPath = right.CurrentPath;
         try
         {
-            Press(window, Key.F2, RawInputModifiers.Alt);
+            Press(window, Key.Tab);
+            await WaitUntil(() => !window.LeftActive);
+            Press(window, Key.F1, RawInputModifiers.Alt);
             await WaitUntil(() => window.OwnedWindows.Any());
-            Assert.Equal("Right panel location", window.OwnedWindows.Single().Title);
+            Assert.Equal("Choose location", window.OwnedWindows.Single().Title);
             Assert.IsType<ListBox>(window.OwnedWindows.Single().FocusManager!.GetFocusedElement());
             Press(window.OwnedWindows.Single(), Key.Enter);
             await WaitUntil(() => right.IsEnabled);
@@ -312,10 +314,65 @@ public sealed class WindowTests
             Assert.Equal(leftPath, left.CurrentPath);
             Press(window, Key.F1, RawInputModifiers.Alt);
             await WaitUntil(() => window.OwnedWindows.Any());
-            Assert.Equal("Left panel location", window.OwnedWindows.Single().Title);
             Press(window.OwnedWindows.Single(), Key.Escape);
             await WaitUntil(() => right.IsEnabled);
+            Assert.Equal(Path.GetPathRoot(rightPath), right.CurrentPath);
             Assert.Equal(leftPath, left.CurrentPath);
+            Press(window, Key.F2, RawInputModifiers.Alt);
+            await WaitUntil(() => right.IsRemote);
+            Assert.False(left.IsRemote);
+            Press(window, Key.F2, RawInputModifiers.Alt);
+            await WaitUntil(() => !right.IsRemote);
+            Assert.Equal(Path.GetPathRoot(rightPath), right.CurrentPath);
+        }
+        finally { await Close(window); }
+    }
+
+    [AvaloniaFact]
+    public async Task TabThenArrowsStayOnTheActiveRemoteConnectionsList()
+    {
+        using var temp = new ScratchDirectory();
+        var leftDir = temp.Folder("left");
+        var rightDir = temp.Folder("right");
+        var store = new SettingsStore(Path.Combine(temp.Root, "settings.json"));
+        await store.SaveAsync(new(leftDir, rightDir));
+        await ConnectionStore.Beside(store).SaveAsync(
+        [
+            new ConnectionProfile("a", "Alpha", "SFTP", "alpha.test", 22, "u", "/", AuthenticationKinds.Password),
+            new ConnectionProfile("b", "Beta", "SFTP", "beta.test", 22, "u", "/", AuthenticationKinds.Password),
+            new ConnectionProfile("c", "Gamma", "SFTP", "gamma.test", 22, "u", "/", AuthenticationKinds.Password)
+        ]);
+        var root = Path.GetPathRoot(temp.Root)!;
+        var provider = new FixedLocationsProvider(new LocalFileSystemProvider(),
+            _ => Task.FromResult<IReadOnlyList<LocationEntry>>([new(root, root, root)]));
+        var window = new MainWindow(store, provider);
+        window.Show();
+        var panes = window.GetVisualDescendants().OfType<FilePane>().ToArray();
+        await WaitUntil(() => panes.All(p => p.IsEnabled));
+        var left = panes[0];
+        var right = panes[1];
+        try
+        {
+            left.ToggleLocalRemote();
+            right.ToggleLocalRemote();
+            await WaitUntil(() => left.IsRemote && right.IsRemote);
+            await WaitUntil(() => left.GetVisualDescendants().OfType<ListBox>().Any(box => box.Name == "ConnectionList" && box.ItemCount >= 3));
+            var leftList = left.GetVisualDescendants().OfType<ListBox>().Single(box => box.Name == "ConnectionList");
+            leftList.SelectedIndex = 1;
+            left.FocusList();
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(window.LeftActive);
+            Press(window, Key.Tab);
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(window.LeftActive);
+            var rightList = right.GetVisualDescendants().OfType<ListBox>().Single(box => box.Name == "ConnectionList");
+            Assert.True(rightList.IsKeyboardFocusWithin ||
+                right.GetVisualDescendants().OfType<ListBoxItem>().Any(item => item.IsKeyboardFocusWithin));
+            Press(window, Key.Down);
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(window.LeftActive);
+            Assert.True(rightList.SelectedIndex >= 0);
+            Assert.Equal(1, leftList.SelectedIndex);
         }
         finally { await Close(window); }
     }
@@ -343,7 +400,7 @@ public sealed class WindowTests
             await WaitUntil(() => window.OwnedWindows.Any(w => w.Title == "Destination exists" &&
                 w.FocusManager!.GetFocusedElement() is Button { Content: "Overwrite" }));
             var conflict = window.OwnedWindows.Single();
-            Assert.Equal(WindowDecorations.None, conflict.WindowDecorations);
+            Assert.Equal(OperatingSystem.IsMacOS() ? WindowDecorations.Full : WindowDecorations.None, conflict.WindowDecorations);
             Assert.Equal("Overwrite", Assert.IsType<Button>(conflict.FocusManager!.GetFocusedElement()).Content);
             Press(conflict, Key.Enter);
             await WaitUntilReady(window, left);
@@ -361,6 +418,15 @@ public sealed class WindowTests
         {
             Button Find(string name) => window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name);
             void Invoke(string name) => Find(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (OperatingSystem.IsMacOS())
+            {
+                Assert.Equal(WindowDecorations.Full, window.WindowDecorations);
+                Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.Name is "MinimizeButton" or "MaximizeButton" or "CloseButton");
+                Invoke("DarkThemeButton");
+                window.Close();
+                await WaitUntil(() => !window.IsVisible);
+                return;
+            }
             Assert.Equal(WindowDecorations.None, window.WindowDecorations);
             Invoke("MaximizeButton");
             Assert.Equal(WindowState.Maximized, window.WindowState);
@@ -1228,7 +1294,7 @@ public sealed class WindowTests
             Assert.False(File.Exists(Path.Combine(right.CurrentPath, "a.txt")));
             Press(window, Key.F5);
             await WaitUntil(() => window.OwnedWindows.Any());
-            Assert.Equal(WindowDecorations.None, window.OwnedWindows.Single().WindowDecorations);
+            Assert.Equal(OperatingSystem.IsMacOS() ? WindowDecorations.Full : WindowDecorations.None, window.OwnedWindows.Single().WindowDecorations);
             Assert.Equal("Copy", Assert.IsType<Button>(window.OwnedWindows.Single().FocusManager!.GetFocusedElement()).Content);
             Press(window.OwnedWindows.Single(), Key.Enter);
             await WaitUntilReady(window, left);

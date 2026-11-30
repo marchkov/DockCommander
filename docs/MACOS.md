@@ -1,6 +1,6 @@
 # DockCommander on macOS
 
-This is an experimental Apple Silicon build of DockCommander 0.3.0-alpha.2. It is not a stable
+This is an experimental Apple Silicon build of DockCommander 0.3.0-alpha.3. It is not a stable
 release. Intel Macs are not supported. Windows and Linux remain the platforms exercised by the
 release gate.
 
@@ -42,6 +42,7 @@ permanent delete.
 
 The location buttons are Home, the filesystem root, and volumes mounted under `/Volumes`. A volume
 that is unavailable is skipped. The boot volume is not listed twice when its device id matches `/`.
+Newly mounted or removed volumes refresh the location row and Alt+F1 without restarting the app.
 
 ## Connections
 
@@ -52,13 +53,39 @@ another.
 
 ## Keyboard
 
-Commander shortcuts stay on Ctrl. Command is not used as a replacement. Ctrl+F and Alt+F7 open Find
-Files. Space calculates the current folder size; Ctrl+Space marks a file. F3 views, F4 edits, and
-Shift+F4 creates a file. On a laptop keyboard the function keys may need Fn or the “Use F1, F2, etc.
-as standard function keys” setting. There is no Finder context menu.
+```text
+Tab       Switch active pane
+Alt+F1    Choose location in active pane
+Alt+F2    Toggle Local / Remote
+```
 
-Dragging between the two panes is the supported drag-and-drop path. Dragging between Finder and
-DockCommander has not been signed off by an interactive test.
+Alt is Option. On a laptop keyboard the function keys may need Fn or the “Use F1, F2, etc. as
+standard function keys” setting.
+
+Commander shortcuts stay on Ctrl. Command is not a global replacement for Ctrl.
+
+| Action | Ctrl shortcut | Command alias |
+| --- | --- | --- |
+| Find Files | Ctrl+F / Alt+F7 | Command+F |
+| Find in text editor | Ctrl+F | Command+F |
+| Save in text editor | Ctrl+S | Command+S |
+
+Ctrl+Space, Space, F3–F8, Alt+F1, Alt+F2 and Alt+F7 are unchanged. There is no Finder context menu.
+
+Find Files: type part of a name (for example `report`) for a substring match, or use `*` / `?`
+wildcards. `;` separates masks.
+
+## Window
+
+macOS uses the system traffic-light close, minimize and zoom buttons on the left. Light and dark
+themes still apply to the application content. Windows and Linux keep the custom caption bar.
+
+## Drag and drop
+
+Pane-to-pane drag is supported. Starting a drag from DockCommander builds a native pasteboard that
+always includes a system format (local file items when available, otherwise the entry names as
+text). The previous Alpha 2 abort when beginning a drag from a pane is addressed in packaging of
+the payload; interactive Finder ↔ DockCommander verification is still required on a real Mac.
 
 ## Report a problem
 
@@ -66,19 +93,23 @@ Use non-critical files for the first copy, move, Trash and delete tests. Include
 whether the disk is the internal volume or an external one, and what you expected. Issues belong on
 the [GitHub repository](https://github.com/marchkov/DockCommander/issues).
 
-## Tester checklist
+## Tester checklist (Alpha 3)
 
-- Install from the DMG and launch it with Open Anyway or right-click Open. Do not disable Gatekeeper.
-- Browse Home and a mounted volume.
-- Use both panes.
-- Create, rename and delete disposable files.
-- Copy and move files between the panes.
-- Press F8 to Trash a disposable file, and Shift+F8 to delete one permanently.
-- Open a text file with F3 and edit one with F4.
-- Find a file by name.
-- Select a folder and press Space to calculate its size.
-- Connect to a remote server.
-- Save the password, quit, reopen, and connect again without typing it.
-- Try dragging a disposable file between Finder and DockCommander.
-- Switch the light and dark themes.
+Use disposable files for move, Trash and delete.
+
+- Connect a USB drive while DockCommander is running.
+- Confirm that it appears in the location buttons and in Alt+F1.
+- Disconnect the USB drive and confirm it disappears from those lists.
+- Drag files and directories between DockCommander panes.
+- Drag files and directories from DockCommander to Finder.
+- Drag files and directories from Finder to DockCommander.
+- Cancel a drag operation (Esc or drop outside a target).
+- Switch between Local and Remote with Alt+F2 on each pane.
+- Switch between panes using Tab, then navigate with Up/Down.
+- Navigate saved connections with Up/Down after Tab (both panes Remote).
+- Search for a file using only part of its name.
+- Search using explicit wildcard masks such as `*.pdf`.
+- Test Command+F (Find Files and editor find) and Command+S (editor save).
+- Confirm native traffic-light window controls on the left.
+- Switch light and dark themes.
 - Note any freeze, crash, or result you did not expect.

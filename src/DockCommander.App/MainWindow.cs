@@ -64,6 +64,8 @@ public sealed class MainWindow : Window
     private string? _sizingPath;
     private double _normalWidth = 1200;
     private double _normalHeight = 760;
+    private readonly VolumeChangeWatcher _volumes = new();
+    private readonly bool _nativeChrome = OperatingSystem.IsMacOS();
 
     public MainWindow() : this(new SettingsStore(), CreateLocalProvider()) { }
 
@@ -88,9 +90,18 @@ public sealed class MainWindow : Window
         _transfers.Changed += () => Dispatcher.UIThread.Post(UpdateQueuePanel);
         _transfers.JobCompleted = FinishTransferAsync;
         Title = "DockCommander";
-        ExtendClientAreaToDecorationsHint = true;
-        WindowDecorations = WindowDecorations.None;
-        ExtendClientAreaTitleBarHeightHint = 56;
+        if (_nativeChrome)
+        {
+            // Prefer system traffic lights on macOS over a Windows-style custom caption bar.
+            WindowDecorations = WindowDecorations.Full;
+            ExtendClientAreaToDecorationsHint = false;
+        }
+        else
+        {
+            ExtendClientAreaToDecorationsHint = true;
+            WindowDecorations = WindowDecorations.None;
+            ExtendClientAreaTitleBarHeightHint = 56;
+        }
         var iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "icon.ico");
         if (System.IO.File.Exists(iconPath)) Icon = new WindowIcon(iconPath);
         Width = _normalWidth; Height = _normalHeight; MinWidth = 900; MinHeight = 450;
@@ -146,7 +157,7 @@ public sealed class MainWindow : Window
         Grid.SetRow(_keys, 3); grid.Children.Add(_keys);
         var frame = new Grid();
         frame.Children.Add(grid);
-        AddResizeGrips(frame);
+        if (!_nativeChrome) AddResizeGrips(frame);
         Content = frame;
         foreach (var pane in new[] { _left, _right })
         {
@@ -259,10 +270,13 @@ public sealed class MainWindow : Window
         AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
         Opened += async (_, _) => await RunAsync(InitializeAsync);
         Closing += OnClosing;
+        _volumes.Changed += () => _ = RefreshLocationsFromHotplugAsync();
+        Activated += (_, _) => _volumes.NotifyWindowActivated();
         Closed += (_, _) =>
         {
             _windowLifetime.Cancel();
             _windowLifetime.Dispose();
+            _volumes.Dispose();
             _ = _transfers.DisposeAsync().AsTask();
         };
         SizeChanged += (_, _) =>
@@ -278,18 +292,22 @@ public sealed class MainWindow : Window
 
     private Control BuildToolbar()
     {
+        var columns = _nativeChrome ? "*,Auto" : "*,Auto,Auto";
         var toolbar = new Grid { Name = "TitleBar", Background = Brushes.Transparent,
-            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), Margin = new Thickness(2, 10, 0, 10) };
-        WindowDecorationProperties.SetElementRole(toolbar, WindowDecorationsElementRole.TitleBar);
-        toolbar.PointerPressed += (_, e) =>
+            ColumnDefinitions = new ColumnDefinitions(columns), Margin = new Thickness(2, 10, 0, 10) };
+        if (!_nativeChrome)
         {
-            if (!e.GetCurrentPoint(toolbar).Properties.IsLeftButtonPressed ||
-                e.Source is Visual source && (source is Button || source.GetVisualAncestors().OfType<Button>().Any())) return;
-            if (e.ClickCount == 2)
-                WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-            else BeginMoveDrag(e);
-            e.Handled = true;
-        };
+            WindowDecorationProperties.SetElementRole(toolbar, WindowDecorationsElementRole.TitleBar);
+            toolbar.PointerPressed += (_, e) =>
+            {
+                if (!e.GetCurrentPoint(toolbar).Properties.IsLeftButtonPressed ||
+                    e.Source is Visual source && (source is Button || source.GetVisualAncestors().OfType<Button>().Any())) return;
+                if (e.ClickCount == 2)
+                    WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+                else BeginMoveDrag(e);
+                e.Handled = true;
+            };
+        }
         var brand = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
         brand.Children.Add(UiIcons.Create("logo", "accent", 21));
         brand.Children.Add(new TextBlock { Text = "DockCommander", FontSize = 16, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
@@ -304,8 +322,9 @@ public sealed class MainWindow : Window
             choices.Children.Add(button);
         }
         var switcher = new Border { Child = choices }; switcher.Classes.Add("theme-switch");
-        WindowDecorationProperties.SetElementRole(switcher, WindowDecorationsElementRole.User);
+        if (!_nativeChrome) WindowDecorationProperties.SetElementRole(switcher, WindowDecorationsElementRole.User);
         Grid.SetColumn(switcher, 1); toolbar.Children.Add(switcher);
+        if (_nativeChrome) return toolbar;
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2,
             Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         var minimize = CaptionButton("MinimizeButton", "minimize", "Minimize", () => WindowState = WindowState.Minimized);
@@ -517,7 +536,8 @@ public sealed class MainWindow : Window
     {
         Key.F3 or Key.F5 or Key.F6 or Key.F7 or Key.F8 or Key.Enter or Key.Add or Key.Subtract or Key.Multiply => true,
         Key.F4 => !(e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.KeyModifiers.HasFlag(KeyModifiers.Shift)),
-        Key.F1 or Key.F2 => e.KeyModifiers == KeyModifiers.Alt,
+        // Alt+F1/F2 remain available on a Remote connections catalog.
+        Key.F1 or Key.F2 => false,
         Key.R => e.KeyModifiers.HasFlag(KeyModifiers.Control),
         _ => false
     };
@@ -1179,6 +1199,7 @@ public sealed class MainWindow : Window
     }
 
     internal bool TransfersIdle => _transfers.IsIdle;
+    internal bool LeftActive => ReferenceEquals(_active, _left);
     internal int WaitingTransfers => _transfers.WaitingCount;
 
     private async Task CreateDirectoryAsync()
@@ -1278,17 +1299,80 @@ public sealed class MainWindow : Window
 
     private async Task ChooseLocationAsync(FilePane pane)
     {
-        var locations = await pane.Provider.GetLocationsAsync();
+        SetActive(pane);
+        if (pane.IsRemote || pane.ShowsRemoteUi)
+        {
+            await ChooseRemoteTargetAsync(pane);
+            return;
+        }
+        await RefreshLocalLocationsAsync();
+        var locations = await pane.LocalProvider.GetLocationsAsync();
         if (locations.Count == 0) { SetStatus("No locations available."); return; }
         var selected = locations.Select((location, index) => (location, index))
             .Where(x => pane.Provider.IsSameOrDescendant(pane.CurrentPath, x.location.RootPath))
             .OrderByDescending(x => x.location.RootPath.Length).Select(x => x.index).DefaultIfEmpty(0).First();
-        var location = await Dialogs.ChooseLocationAsync(this, pane == _left ? "Left panel location" : "Right panel location", locations, selected);
-        if (location is null) return;
+        var location = await Dialogs.ChooseLocationAsync(this, "Choose location", locations, selected);
+        if (location is null) { pane.FocusList(); return; }
         await pane.NavigateAsync(location.RootPath);
         SetActive(pane);
         await pane.LoadLocationsAsync();
         SetStatus(pane.CurrentDisplayPath);
+        pane.FocusList();
+    }
+
+    private async Task ChooseRemoteTargetAsync(FilePane pane)
+    {
+        var choices = new List<LocationEntry>();
+        foreach (var session in _open)
+            choices.Add(new("session:" + session.Id, session.Name + SessionSuffix(session.Link), session.Id, "Session"));
+        foreach (var profile in _profiles)
+        {
+            if (choices.Any(item => item.Kind == "Session" && item.RootPath == profile.Id)) continue;
+            choices.Add(new("connection:" + profile.Id, profile.Name, profile.Id, "Connection"));
+        }
+        if (choices.Count == 0) { SetStatus("No saved connections."); pane.FocusList(); return; }
+        var selected = choices.FindIndex(item => item.RootPath == pane.SessionProvider?.Id);
+        if (selected < 0) selected = 0;
+        var choice = await Dialogs.ChooseLocationAsync(this, "Choose connection", choices, selected);
+        if (choice is null) { pane.FocusList(); return; }
+        if (choice.Kind == "Session")
+        {
+            if (_sessions.ContainsKey(choice.RootPath)) await SwitchSessionAsync(pane, choice.RootPath);
+            else await ReconnectSessionAsync(pane, choice.RootPath);
+        }
+        else if (Profile(choice.RootPath) is { } profile)
+            await ConnectAsync(pane, profile);
+        SetActive(pane);
+        pane.FocusList();
+    }
+
+    private static string SessionSuffix(SessionLink link) => link switch
+    {
+        SessionLink.Connected => " · Connected",
+        SessionLink.Reconnecting => " · Reconnecting",
+        SessionLink.Disconnected => " · Disconnected",
+        _ => ""
+    };
+
+    private async Task RefreshLocationsFromHotplugAsync()
+    {
+        try
+        {
+            if (_left.LocalProvider is LocalFileSystemProvider local) local.InvalidateVolumeState();
+            await RefreshLocalLocationsAsync();
+        }
+        catch (Exception ex)
+        {
+            if (!_busy && _transfers.IsIdle)
+                SetStatus($"Could not refresh locations: {ex.Message}");
+        }
+    }
+
+    private async Task RefreshLocalLocationsAsync()
+    {
+        var locations = await _left.LocalProvider.GetLocationsAsync(_windowLifetime.Token);
+        if (ReferenceEquals(_left.Provider, _left.LocalProvider)) _left.SetLocations(locations);
+        if (ReferenceEquals(_right.Provider, _right.LocalProvider)) _right.SetLocations(locations);
     }
 
     private async Task FindFilesAsync()
@@ -1361,7 +1445,7 @@ public sealed class MainWindow : Window
         {
             e.Handled = true; _sizeCancellation.Cancel(); return;
         }
-        var find = e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control
+        var find = e.Key == Key.F && (e.KeyModifiers == KeyModifiers.Control || e.KeyModifiers == KeyModifiers.Meta)
             || e.Key == Key.F7 && e.KeyModifiers == KeyModifiers.Alt;
         if (find)
         {
@@ -1405,8 +1489,13 @@ public sealed class MainWindow : Window
              (input is TextBox || input.GetVisualAncestors().OfType<TextBox>().Any()))) return;
         Func<Task>? action = e.Key switch
         {
-            Key.F1 when e.KeyModifiers == KeyModifiers.Alt => () => ChooseLocationAsync(_left),
-            Key.F2 when e.KeyModifiers == KeyModifiers.Alt => () => ChooseLocationAsync(_right),
+            Key.F1 when e.KeyModifiers == KeyModifiers.Alt => () => ChooseLocationAsync(_active),
+            Key.F2 when e.KeyModifiers == KeyModifiers.Alt => () =>
+            {
+                _active.ToggleLocalRemote();
+                _active.FocusList();
+                return Task.CompletedTask;
+            },
             Key.Add => () => SelectByMaskAsync(true),
             Key.Subtract => () => SelectByMaskAsync(false),
             Key.Multiply => () => { _active.InvertFileMarks(); return Task.CompletedTask; },

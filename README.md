@@ -73,8 +73,9 @@ macOS is experimental and only for Apple Silicon. The `.dmg` bundles the .NET ru
   Linux includes home/root shortcuts and hides system mounts; WSL drives use C:/D: labels.
   macOS lists Home, the filesystem root, and mounted volumes under `/Volumes`.
 - Light and dark themes with a compact toolbar switch; the choice is saved on close.
-- Integrated title bar with custom minimize, maximize/restore and close buttons.
+- Integrated title bar with custom minimize, maximize/restore and close buttons on Windows and Linux.
   Drag its empty area to move the window; double-click to maximize/restore; drag edges to resize.
+  On macOS the system traffic-light controls are used instead.
 - Vector folder/file/action icons, coordinated panel colors, and distinct active/inactive selection.
 - Compact Name / Type / Size / Modified columns; directories before files.
 - Restrained active-pane border, local timestamps, preserved cursor and marks on refresh.
@@ -120,12 +121,13 @@ macOS is experimental and only for Apple Silicon. The `.dmg` bundles the .NET ru
 | Ctrl+L | Edit the active path; Enter opens it |
 | Ctrl+Shift+T | Toggle light/dark theme |
 | Ctrl+R | Refresh active pane and drive buttons |
-| Ctrl+F / Alt+F7 | Find files by name from the current directory |
+| Ctrl+F / Alt+F7 | Find files by name from the current directory (Command+F on macOS) |
 | Space | Calculate the size of the current directory |
 | Insert | Toggle current entry's mark and advance |
 | Num + / Num - | Mark / unmark files by mask |
 | Num * | Invert file marks |
-| Alt+F1 / Alt+F2 | Choose a location for the left / right pane |
+| Alt+F1 | Choose a location (or remote connection) in the active pane |
+| Alt+F2 | Toggle Local / Remote in the active pane |
 | Ctrl+Space / Ctrl+click | Toggle a mark |
 | Shift+Up / Shift+Down / Shift+click | Mark a range |
 | F5 | Copy to the opposite pane |
@@ -143,11 +145,12 @@ Open, view, edit and rename use the current row regardless of marks.
 Numpad selection affects files only and preserves folder marks and the cursor.
 Masks are case-insensitive: `*` matches any text, `?` one character, and `;` separates
 patterns (for example `*.txt;*.md`). Both `*` and `*.*` include extensionless files.
-Find Files matches names only, using the provider's path comparison. `*` and `?` are wildcards, and `;` separates patterns.
-Esc cancels a running search and keeps the results. It does not search file contents. In the built-in editor, Ctrl+F still searches the open document.
+Find Files matches names only, using the provider's path comparison. A search without `*` or `?` is a substring of the full file or folder name (for example `report` matches `annual-report.txt`). Masks that contain `*` or `?` keep wildcard semantics, and `;` still separates patterns.
+Esc cancels a running search and keeps the results. It does not search file contents. In the built-in editor, Ctrl+F (Command+F on macOS) still searches the open document; Ctrl+S / Command+S saves.
 Space on a directory fills its Size cell; Space on a file does nothing extra. Ctrl+Space still toggles a mark.
 These shortcuts do not intercept typing in the path field. In the location chooser,
-use arrows and Enter; Escape keeps the current paths and active pane.
+use arrows and Enter; Escape keeps the current path and active pane. Alt+F1 and Alt+F2
+always apply to the active pane. On macOS, Option is Alt; laptop keyboards may also need Fn for function keys.
 
 F3 previews up to 256 KiB of text and never writes the file. A longer preview is marked as truncated.
 F4 edits a whole text file up to 1 MiB. A binary file, or a file above that limit, is handed to the system and opens in its default application when the file has a local path.
